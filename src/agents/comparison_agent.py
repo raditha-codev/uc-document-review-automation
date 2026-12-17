@@ -7,7 +7,11 @@ from typing import Optional
 import yaml
 
 from src.comparators.amount_comparator import AmountComparator
-from src.comparators.field_comparator import CRITICAL_FIELDS, FieldComparator
+from src.comparators.field_comparator import (
+    CRITICAL_FIELDS,
+    EXACT_MATCH_FIELDS,
+    FieldComparator,
+)
 from src.comparators.fuzzy_comparator import (
     DEFAULT_RULES_PATH,
     FuzzyComparator,
@@ -38,6 +42,9 @@ class ComparisonAgent:
         amount_cfg = field_rules.get("amount_fields") or {}
         rate_cfg = field_rules.get("rate_fields") or {}
 
+        self.exact_match_fields = set(
+            field_rules.get("exact_match") or EXACT_MATCH_FIELDS
+        )
         self.name_fields = set(name_cfg.get("fields") or NAME_FIELDS)
         self.name_threshold = float(name_cfg.get("threshold", 0.85))
         self.address_fields = set(address_cfg.get("fields") or ADDRESS_FIELDS)
@@ -49,7 +56,11 @@ class ComparisonAgent:
         name_strategy = name_cfg.get("strategy", NameMatchStrategy.JACCARD.value)
         amount_tolerance = float(amount_cfg.get("tolerance", 0.01))
 
-        self.field_comparator = FieldComparator()
+        self.field_comparator = FieldComparator(
+            exact_match_fields=self.exact_match_fields,
+            tolerant_fields=self.name_fields | self.address_fields,
+            critical_fields=self.critical_fields,
+        )
         self.fuzzy_comparator = FuzzyComparator(name_strategy=name_strategy)
         self.amount_comparator = AmountComparator(tolerance=amount_tolerance)
 
@@ -99,6 +110,8 @@ class ComparisonAgent:
         record_value: str,
     ) -> FieldComparison:
         """Route a field comparison to the appropriate comparator."""
+        if field_name in self.exact_match_fields:
+            return self.field_comparator.compare(field_name, doc_value, record_value)
         if field_name in self.name_fields:
             similarity = self.fuzzy_comparator.compare_names(doc_value, record_value)
             is_match = similarity >= self.name_threshold
