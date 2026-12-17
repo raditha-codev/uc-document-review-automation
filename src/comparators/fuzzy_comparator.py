@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import re
 from typing import Optional
+import unicodedata
 
 import yaml
 
@@ -209,8 +210,12 @@ class FuzzyComparator:
 
     @staticmethod
     def _clean_name_tokens(name: str) -> list[str]:
-        """Tokenize a name, stripping noise words and expanding abbreviations."""
-        tokens = re.findall(r"[a-z]+", name.lower())
+        """Tokenize a name, stripping accents/noise words and expanding abbreviations."""
+        normalized = unicodedata.normalize("NFKD", name)
+        ascii_name = "".join(
+            ch for ch in normalized if not unicodedata.combining(ch)
+        )
+        tokens = re.findall(r"[a-z]+", ascii_name.lower())
         return [
             NAME_ABBREVIATIONS.get(t, t)
             for t in tokens
