@@ -1,6 +1,7 @@
 """Numeric and currency amount comparison."""
 
 import logging
+import math
 import re
 from typing import Optional
 
@@ -60,7 +61,9 @@ class AmountComparator:
             return False, 0.0
 
         diff = abs(parsed_a - parsed_b)
-        is_match = diff <= self.rate_tolerance
+        is_match = diff <= self.rate_tolerance or math.isclose(
+            diff, self.rate_tolerance, rel_tol=1e-9, abs_tol=1e-12
+        )
         similarity = 1.0 if is_match else max(0.0, 1.0 - diff)
 
         return is_match, similarity

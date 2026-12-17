@@ -382,9 +382,11 @@ class TestComparisonRulesConfig:
         assert borrower_cmp.is_match is False
         assert borrower_cmp.similarity_score == 0.0
 
-        # rate_fields.tolerance = 0.05 accepts a 0.04 difference
+        # rate_fields.tolerance = 0.05 accepts a 0.04 difference and exact boundary 3.35 vs 3.30
         rate_cmp = agent._compare_field("interest_rate", "3.54", "3.50")
         assert rate_cmp.is_match is True
+        boundary_rate_cmp = agent._compare_field("interest_rate", "3.35%", "3.30%")
+        assert boundary_rate_cmp.is_match is True
 
         # critical_fields controls severity for generic and exact fields
         occ_cmp = agent._compare_field("occupancy_status", "primary", "investment")
