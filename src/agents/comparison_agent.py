@@ -55,6 +55,7 @@ class ComparisonAgent:
 
         name_strategy = name_cfg.get("strategy", NameMatchStrategy.JACCARD.value)
         amount_tolerance = float(amount_cfg.get("tolerance", 0.01))
+        rate_tolerance = float(rate_cfg.get("tolerance", 0.001))
 
         self.field_comparator = FieldComparator(
             exact_match_fields=self.exact_match_fields,
@@ -62,7 +63,10 @@ class ComparisonAgent:
             critical_fields=self.critical_fields,
         )
         self.fuzzy_comparator = FuzzyComparator(name_strategy=name_strategy)
-        self.amount_comparator = AmountComparator(tolerance=amount_tolerance)
+        self.amount_comparator = AmountComparator(
+            tolerance=amount_tolerance,
+            rate_tolerance=rate_tolerance,
+        )
 
     @staticmethod
     def _load_rules(config_path: Optional[str | Path]) -> dict:
