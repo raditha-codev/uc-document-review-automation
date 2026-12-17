@@ -422,6 +422,7 @@ class TestNameStrategyAccuracyComparison:
     INITIAL_PAIRS = [
         ("J. Smith", "John Smith"),
         ("John A. Smith", "John Smith"),
+        ("Montgomery, J.", "Jo Montgomery"),
     ]
 
     REORDERING_PAIRS = [
@@ -631,3 +632,17 @@ class TestTokenSortLevenshteinConfig:
         distinct = agent._compare_field("borrower_name", "Johns Smith", "James Smith")
         assert distinct.is_match is False
         assert distinct.mismatch_severity == MismatchSeverity.WARNING
+
+        # Accented name does not truncate José -> jos -> joseph
+        accented = agent._compare_field(
+            "borrower_name", "José García", "Joseph García"
+        )
+        assert accented.is_match is False
+        assert accented.mismatch_severity == MismatchSeverity.WARNING
+
+        # Reordered unresolved initial stays WARNING even with a long surname
+        reordered_initial = agent._compare_field(
+            "borrower_name", "Montgomery, J.", "Jo Montgomery"
+        )
+        assert reordered_initial.is_match is False
+        assert reordered_initial.mismatch_severity == MismatchSeverity.WARNING

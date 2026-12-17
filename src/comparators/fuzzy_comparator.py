@@ -63,6 +63,10 @@ NAME_ABBREVIATIONS: dict[str, str] = {
 }
 
 
+# Maximum similarity score when an unresolved single-letter initial is present
+UNRESOLVED_INITIAL_MAX_SCORE = 0.80
+
+
 class FuzzyComparator:
     """Specialized fuzzy matching for names and addresses."""
 
@@ -118,15 +122,30 @@ class FuzzyComparator:
             return 0.0
 
         if resolved_strategy == NameMatchStrategy.LEVENSHTEIN:
-            return self._levenshtein_similarity(
+            score = self._levenshtein_similarity(
                 " ".join(tokens_a), " ".join(tokens_b)
             )
+            return self._cap_unresolved_initial_score(score, tokens_a, tokens_b)
         if resolved_strategy == NameMatchStrategy.TOKEN_SORT_LEVENSHTEIN:
-            return self._levenshtein_similarity(
+            score = self._levenshtein_similarity(
                 " ".join(sorted(tokens_a)), " ".join(sorted(tokens_b))
             )
+            return self._cap_unresolved_initial_score(score, tokens_a, tokens_b)
 
         return self._jaccard_token_similarity(tokens_a, tokens_b)
+
+    @staticmethod
+    def _cap_unresolved_initial_score(
+        score: float,
+        tokens_a: list[str],
+        tokens_b: list[str],
+    ) -> float:
+        """Cap score below auto-approval when an unresolved single-letter initial exists."""
+        initials_a = {t for t in tokens_a if len(t) == 1}
+        initials_b = {t for t in tokens_b if len(t) == 1}
+        if initials_a ^ initials_b:
+            return min(score, UNRESOLVED_INITIAL_MAX_SCORE)
+        return score
 
     @staticmethod
     def _resolve_strategy(
