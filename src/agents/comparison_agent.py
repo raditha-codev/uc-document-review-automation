@@ -1,18 +1,25 @@
 """Comparison Agent — validates extracted document data against loan correction records."""
 
 import logging
+from pathlib import Path
 from typing import Optional
 
+import yaml
+
 from src.comparators.amount_comparator import AmountComparator
-from src.comparators.field_comparator import FieldComparator
-from src.comparators.fuzzy_comparator import FuzzyComparator
+from src.comparators.field_comparator import CRITICAL_FIELDS, FieldComparator
+from src.comparators.fuzzy_comparator import (
+    DEFAULT_RULES_PATH,
+    FuzzyComparator,
+    NameMatchStrategy,
+)
 from src.models.document import ExtractionResult
 from src.models.loan_record import LoanCorrectionRecord
 from src.models.review_result import FieldComparison, MismatchSeverity
 
 logger = logging.getLogger(__name__)
 
-# Fields that use specialized comparators
+# Default fields that use specialized comparators
 NAME_FIELDS = {"borrower_name", "original_borrower", "new_borrower", "recipient_name"}
 ADDRESS_FIELDS = {"property_address", "recipient_address"}
 AMOUNT_FIELDS = {"loan_amount", "original_amount", "current_balance", "new_payment_amount"}
@@ -22,10 +29,39 @@ RATE_FIELDS = {"interest_rate", "new_interest_rate", "coverage_percentage"}
 class ComparisonAgent:
     """Compares extracted document fields against loan correction records."""
 
-    def __init__(self) -> None:
+    def __init__(self, config_path: Optional[str | Path] = None) -> None:
+        rules = self._load_rules(config_path)
+        field_rules = rules.get("field_rules") or {}
+        fuzzy_rules = field_rules.get("fuzzy_match") or {}
+        name_cfg = fuzzy_rules.get("name_fields") or {}
+        address_cfg = fuzzy_rules.get("address_fields") or {}
+        amount_cfg = field_rules.get("amount_fields") or {}
+        rate_cfg = field_rules.get("rate_fields") or {}
+
+        self.name_fields = set(name_cfg.get("fields") or NAME_FIELDS)
+        self.name_threshold = float(name_cfg.get("threshold", 0.85))
+        self.address_fields = set(address_cfg.get("fields") or ADDRESS_FIELDS)
+        self.address_threshold = float(address_cfg.get("threshold", 0.80))
+        self.amount_fields = set(amount_cfg.get("fields") or AMOUNT_FIELDS)
+        self.rate_fields = set(rate_cfg.get("fields") or RATE_FIELDS)
+        self.critical_fields = set(rules.get("critical_fields") or CRITICAL_FIELDS)
+
+        name_strategy = name_cfg.get("strategy", NameMatchStrategy.JACCARD.value)
+        amount_tolerance = float(amount_cfg.get("tolerance", 0.01))
+
         self.field_comparator = FieldComparator()
-        self.fuzzy_comparator = FuzzyComparator()
-        self.amount_comparator = AmountComparator()
+        self.fuzzy_comparator = FuzzyComparator(name_strategy=name_strategy)
+        self.amount_comparator = AmountComparator(tolerance=amount_tolerance)
+
+    @staticmethod
+    def _load_rules(config_path: Optional[str | Path]) -> dict:
+        """Load comparison rules from YAML, falling back to defaults if absent."""
+        path = Path(config_path) if config_path is not None else DEFAULT_RULES_PATH
+        if config_path is None and not path.exists():
+            logger.warning("Comparison rules file not found at %s; using defaults", path)
+            return {}
+        with path.open("r", encoding="utf-8") as fh:
+            return yaml.safe_load(fh) or {}
 
     def compare(
         self,
@@ -63,17 +99,17 @@ class ComparisonAgent:
         record_value: str,
     ) -> FieldComparison:
         """Route a field comparison to the appropriate comparator."""
-        if field_name in NAME_FIELDS:
+        if field_name in self.name_fields:
             similarity = self.fuzzy_comparator.compare_names(doc_value, record_value)
-            is_match = similarity >= 0.85
-        elif field_name in ADDRESS_FIELDS:
+            is_match = similarity >= self.name_threshold
+        elif field_name in self.address_fields:
             similarity = self.fuzzy_comparator.compare_addresses(doc_value, record_value)
-            is_match = similarity >= 0.80
-        elif field_name in AMOUNT_FIELDS:
+            is_match = similarity >= self.address_threshold
+        elif field_name in self.amount_fields:
             is_match, similarity = self.amount_comparator.compare_amounts(
                 doc_value, record_value
             )
-        elif field_name in RATE_FIELDS:
+        elif field_name in self.rate_fields:
             is_match, similarity = self.amount_comparator.compare_rates(
                 doc_value, record_value
             )
@@ -83,11 +119,9 @@ class ComparisonAgent:
 
         severity: Optional[MismatchSeverity] = None
         if not is_match:
-            from src.comparators.field_comparator import CRITICAL_FIELDS
-
             severity = (
                 MismatchSeverity.CRITICAL
-                if field_name in CRITICAL_FIELDS
+                if field_name in self.critical_fields
                 else MismatchSeverity.WARNING
             )
 

@@ -1,10 +1,23 @@
 """Fuzzy matching for name and address fields."""
 
+from enum import Enum
 import logging
+from pathlib import Path
 import re
 from typing import Optional
 
+import yaml
+
 logger = logging.getLogger(__name__)
+
+DEFAULT_RULES_PATH = Path(__file__).resolve().parents[2] / "config" / "comparison_rules.yaml"
+
+
+class NameMatchStrategy(str, Enum):
+    """Supported similarity strategies for person name matching."""
+
+    JACCARD = "jaccard"
+    LEVENSHTEIN = "levenshtein"
 
 # Common address abbreviation mappings
 ADDRESS_ABBREVIATIONS: dict[str, str] = {
@@ -33,8 +46,49 @@ NAME_NOISE = {"mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii", "iv"}
 class FuzzyComparator:
     """Specialized fuzzy matching for names and addresses."""
 
-    def compare_names(self, name_a: str, name_b: str) -> float:
-        """Compare two person names with tolerance for ordering and prefixes."""
+    def __init__(
+        self,
+        name_strategy: str | NameMatchStrategy = NameMatchStrategy.JACCARD,
+    ) -> None:
+        self.name_strategy = self._resolve_strategy(name_strategy)
+
+    @classmethod
+    def from_config(
+        cls,
+        config_path: Optional[str | Path] = None,
+    ) -> "FuzzyComparator":
+        """Create a FuzzyComparator configured from comparison_rules.yaml."""
+        path = Path(config_path) if config_path is not None else DEFAULT_RULES_PATH
+        if config_path is None and not path.exists():
+            logger.warning(
+                "Comparison rules file not found at %s; using default strategy '%s'",
+                path,
+                NameMatchStrategy.JACCARD.value,
+            )
+            return cls()
+
+        with path.open("r", encoding="utf-8") as fh:
+            rules = yaml.safe_load(fh) or {}
+
+        field_rules = rules.get("field_rules") or {}
+        fuzzy_match = field_rules.get("fuzzy_match") or {}
+        name_cfg = fuzzy_match.get("name_fields") or {}
+        strategy = name_cfg.get("strategy", NameMatchStrategy.JACCARD.value)
+        return cls(name_strategy=strategy)
+
+    def compare_names(
+        self,
+        name_a: str,
+        name_b: str,
+        strategy: Optional[str | NameMatchStrategy] = None,
+    ) -> float:
+        """Compare two person names using the configured similarity strategy."""
+        resolved_strategy = (
+            self._resolve_strategy(strategy)
+            if strategy is not None
+            else self.name_strategy
+        )
+
         tokens_a = self._clean_name_tokens(name_a)
         tokens_b = self._clean_name_tokens(name_b)
 
@@ -43,13 +97,77 @@ class FuzzyComparator:
         if not tokens_a or not tokens_b:
             return 0.0
 
-        # Check if all tokens from one name appear in the other
+        if resolved_strategy == NameMatchStrategy.LEVENSHTEIN:
+            return self._levenshtein_similarity(
+                " ".join(tokens_a), " ".join(tokens_b)
+            )
+
+        return self._jaccard_token_similarity(tokens_a, tokens_b)
+
+    @staticmethod
+    def _resolve_strategy(
+        strategy: str | NameMatchStrategy,
+    ) -> NameMatchStrategy:
+        """Validate and normalize a name matching strategy."""
+        if isinstance(strategy, NameMatchStrategy):
+            return strategy
+        if isinstance(strategy, str):
+            try:
+                return NameMatchStrategy(strategy.strip().lower())
+            except ValueError:
+                pass
+        valid = ", ".join(s.value for s in NameMatchStrategy)
+        raise ValueError(
+            f"Unsupported name matching strategy: {strategy!r}. Valid options: {valid}"
+        )
+
+    @staticmethod
+    def _jaccard_token_similarity(
+        tokens_a: list[str],
+        tokens_b: list[str],
+    ) -> float:
+        """Compute Jaccard similarity over sets of normalized name tokens."""
         set_a = set(tokens_a)
         set_b = set(tokens_b)
         intersection = set_a & set_b
         union = set_a | set_b
-
         return len(intersection) / len(union) if union else 0.0
+
+    @staticmethod
+    def _levenshtein_distance(a: str, b: str) -> int:
+        """Compute Levenshtein edit distance between two strings."""
+        if a == b:
+            return 0
+        if not a:
+            return len(b)
+        if not b:
+            return len(a)
+
+        if len(a) < len(b):
+            a, b = b, a
+
+        previous_row = list(range(len(b) + 1))
+        for i, ch_a in enumerate(a, start=1):
+            current_row = [i]
+            for j, ch_b in enumerate(b, start=1):
+                insertions = previous_row[j] + 1
+                deletions = current_row[j - 1] + 1
+                substitutions = previous_row[j - 1] + (ch_a != ch_b)
+                current_row.append(min(insertions, deletions, substitutions))
+            previous_row = current_row
+
+        return previous_row[-1]
+
+    @classmethod
+    def _levenshtein_similarity(cls, a: str, b: str) -> float:
+        """Compute normalized Levenshtein similarity in [0.0, 1.0]."""
+        if not a and not b:
+            return 1.0
+        if not a or not b:
+            return 0.0
+        max_len = max(len(a), len(b))
+        distance = cls._levenshtein_distance(a, b)
+        return 1.0 - (distance / max_len)
 
     def compare_addresses(self, addr_a: str, addr_b: str) -> float:
         """Compare two addresses with abbreviation normalization."""
