@@ -12,7 +12,7 @@ field_rules:
   # Fuzzy matching with tolerance
   fuzzy_match:
     name_fields:
-      strategy: jaccard  # Options: jaccard, levenshtein
+      strategy: jaccard  # Options: jaccard, levenshtein, token_sort_levenshtein
       threshold: 0.85
       fields:
         - borrower_name

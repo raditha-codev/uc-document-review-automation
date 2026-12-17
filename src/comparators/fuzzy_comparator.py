@@ -18,6 +18,7 @@ class NameMatchStrategy(str, Enum):
 
     JACCARD = "jaccard"
     LEVENSHTEIN = "levenshtein"
+    TOKEN_SORT_LEVENSHTEIN = "token_sort_levenshtein"
 
 # Common address abbreviation mappings
 ADDRESS_ABBREVIATIONS: dict[str, str] = {
@@ -41,6 +42,24 @@ ADDRESS_ABBREVIATIONS: dict[str, str] = {
 
 # Common name prefixes/suffixes to strip
 NAME_NOISE = {"mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii", "iv"}
+
+# Unambiguous person-name abbreviations (single-letter initials intentionally excluded)
+NAME_ABBREVIATIONS: dict[str, str] = {
+    "wm": "william",
+    "robt": "robert",
+    "chas": "charles",
+    "thos": "thomas",
+    "jas": "james",
+    "edw": "edward",
+    "benj": "benjamin",
+    "eliz": "elizabeth",
+    "richd": "richard",
+    "danl": "daniel",
+    "saml": "samuel",
+    "nathl": "nathaniel",
+    "geo": "george",
+    "jos": "joseph",
+}
 
 
 class FuzzyComparator:
@@ -100,6 +119,10 @@ class FuzzyComparator:
         if resolved_strategy == NameMatchStrategy.LEVENSHTEIN:
             return self._levenshtein_similarity(
                 " ".join(tokens_a), " ".join(tokens_b)
+            )
+        if resolved_strategy == NameMatchStrategy.TOKEN_SORT_LEVENSHTEIN:
+            return self._levenshtein_similarity(
+                " ".join(sorted(tokens_a)), " ".join(sorted(tokens_b))
             )
 
         return self._jaccard_token_similarity(tokens_a, tokens_b)
@@ -186,9 +209,13 @@ class FuzzyComparator:
 
     @staticmethod
     def _clean_name_tokens(name: str) -> list[str]:
-        """Tokenize a name, removing noise words and normalizing."""
+        """Tokenize a name, stripping noise words and expanding abbreviations."""
         tokens = re.findall(r"[a-z]+", name.lower())
-        return [t for t in tokens if t not in NAME_NOISE]
+        return [
+            NAME_ABBREVIATIONS.get(t, t)
+            for t in tokens
+            if t not in NAME_NOISE
+        ]
 
     @staticmethod
     def _normalize_address(address: str) -> str:
