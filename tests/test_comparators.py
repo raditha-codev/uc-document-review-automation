@@ -349,6 +349,52 @@ class TestComparisonRulesConfig:
         assert lev_reorder.is_match is False
         assert lev_reorder.mismatch_severity == MismatchSeverity.WARNING
 
+    def test_comparison_agent_respects_exact_match_critical_rate_and_empty_lists(
+        self, tmp_path: Path
+    ):
+        rules_file = tmp_path / "custom_rules.yaml"
+        rules_file.write_text(
+            yaml.safe_dump(
+                {
+                    "field_rules": {
+                        "exact_match": ["borrower_name"],
+                        "fuzzy_match": {
+                            "name_fields": {"strategy": "levenshtein", "fields": []},
+                            "address_fields": {"fields": []},
+                        },
+                        "amount_fields": {"tolerance": 0.01, "fields": []},
+                        "rate_fields": {"tolerance": 0.05, "fields": ["interest_rate"]},
+                    },
+                    "critical_fields": ["occupancy_status"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        agent = ComparisonAgent(config_path=rules_file)
+
+        # Empty lists stay empty rather than restoring defaults
+        assert agent.name_fields == set()
+        assert agent.address_fields == set()
+        assert agent.amount_fields == set()
+
+        # borrower_name moved to exact_match rejects near match
+        borrower_cmp = agent._compare_field("borrower_name", "Jon Smith", "John Smith")
+        assert borrower_cmp.is_match is False
+        assert borrower_cmp.similarity_score == 0.0
+
+        # rate_fields.tolerance = 0.05 accepts a 0.04 difference
+        rate_cmp = agent._compare_field("interest_rate", "3.54", "3.50")
+        assert rate_cmp.is_match is True
+
+        # critical_fields controls severity for generic and exact fields
+        occ_cmp = agent._compare_field("occupancy_status", "primary", "investment")
+        assert occ_cmp.is_match is False
+        assert occ_cmp.mismatch_severity == MismatchSeverity.CRITICAL
+
+        loan_cmp = agent._compare_field("loan_number", "12345", "67890")
+        assert loan_cmp.is_match is False
+        assert loan_cmp.mismatch_severity == MismatchSeverity.WARNING
+
 
 class TestNameStrategyAccuracyComparison:
     """Compare accuracy of Jaccard vs Levenshtein across name variation categories."""

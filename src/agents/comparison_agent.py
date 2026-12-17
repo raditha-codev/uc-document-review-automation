@@ -42,16 +42,22 @@ class ComparisonAgent:
         amount_cfg = field_rules.get("amount_fields") or {}
         rate_cfg = field_rules.get("rate_fields") or {}
 
-        self.exact_match_fields = set(
-            field_rules.get("exact_match") or EXACT_MATCH_FIELDS
+        self.exact_match_fields = self._resolve_field_set(
+            field_rules, "exact_match", EXACT_MATCH_FIELDS
         )
-        self.name_fields = set(name_cfg.get("fields") or NAME_FIELDS)
+        self.name_fields = self._resolve_field_set(name_cfg, "fields", NAME_FIELDS)
         self.name_threshold = float(name_cfg.get("threshold", 0.85))
-        self.address_fields = set(address_cfg.get("fields") or ADDRESS_FIELDS)
+        self.address_fields = self._resolve_field_set(
+            address_cfg, "fields", ADDRESS_FIELDS
+        )
         self.address_threshold = float(address_cfg.get("threshold", 0.80))
-        self.amount_fields = set(amount_cfg.get("fields") or AMOUNT_FIELDS)
-        self.rate_fields = set(rate_cfg.get("fields") or RATE_FIELDS)
-        self.critical_fields = set(rules.get("critical_fields") or CRITICAL_FIELDS)
+        self.amount_fields = self._resolve_field_set(
+            amount_cfg, "fields", AMOUNT_FIELDS
+        )
+        self.rate_fields = self._resolve_field_set(rate_cfg, "fields", RATE_FIELDS)
+        self.critical_fields = self._resolve_field_set(
+            rules, "critical_fields", CRITICAL_FIELDS
+        )
 
         name_strategy = name_cfg.get("strategy", NameMatchStrategy.JACCARD.value)
         amount_tolerance = float(amount_cfg.get("tolerance", 0.01))
@@ -67,6 +73,16 @@ class ComparisonAgent:
             tolerance=amount_tolerance,
             rate_tolerance=rate_tolerance,
         )
+
+    @staticmethod
+    def _resolve_field_set(
+        config: dict,
+        key: str,
+        default: set[str],
+    ) -> set[str]:
+        """Return configured field set, preserving an explicit empty list."""
+        value = config.get(key)
+        return set(value) if value is not None else set(default)
 
     @staticmethod
     def _load_rules(config_path: Optional[str | Path]) -> dict:
