@@ -39,6 +39,28 @@ CRITICAL_FIELDS = {
 class FieldComparator:
     """Compares extracted document fields against loan correction records."""
 
+    def __init__(
+        self,
+        exact_match_fields: Optional[set[str]] = None,
+        tolerant_fields: Optional[set[str]] = None,
+        critical_fields: Optional[set[str]] = None,
+    ) -> None:
+        self.exact_match_fields = (
+            set(exact_match_fields)
+            if exact_match_fields is not None
+            else set(EXACT_MATCH_FIELDS)
+        )
+        self.tolerant_fields = (
+            set(tolerant_fields)
+            if tolerant_fields is not None
+            else set(TOLERANT_FIELDS)
+        )
+        self.critical_fields = (
+            set(critical_fields)
+            if critical_fields is not None
+            else set(CRITICAL_FIELDS)
+        )
+
     def compare(
         self,
         field_name: str,
@@ -49,10 +71,10 @@ class FieldComparator:
         doc_normalized = self._normalize(document_value)
         rec_normalized = self._normalize(record_value)
 
-        if field_name in EXACT_MATCH_FIELDS:
+        if field_name in self.exact_match_fields:
             is_match = doc_normalized == rec_normalized
             similarity = 1.0 if is_match else 0.0
-        elif field_name in TOLERANT_FIELDS:
+        elif field_name in self.tolerant_fields:
             similarity = self._fuzzy_similarity(doc_normalized, rec_normalized)
             is_match = similarity >= 0.85
         else:
@@ -65,7 +87,7 @@ class FieldComparator:
         if not is_match:
             severity = (
                 MismatchSeverity.CRITICAL
-                if field_name in CRITICAL_FIELDS
+                if field_name in self.critical_fields
                 else MismatchSeverity.WARNING
             )
 

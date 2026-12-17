@@ -1,6 +1,7 @@
 """Numeric and currency amount comparison."""
 
 import logging
+import math
 import re
 from typing import Optional
 
@@ -10,8 +11,13 @@ logger = logging.getLogger(__name__)
 class AmountComparator:
     """Compares monetary amounts and numeric values with tolerance."""
 
-    def __init__(self, tolerance: float = 0.01) -> None:
+    def __init__(
+        self,
+        tolerance: float = 0.01,
+        rate_tolerance: float = 0.001,
+    ) -> None:
         self.tolerance = tolerance
+        self.rate_tolerance = rate_tolerance
 
     def compare_amounts(
         self,
@@ -55,8 +61,9 @@ class AmountComparator:
             return False, 0.0
 
         diff = abs(parsed_a - parsed_b)
-        # Rates must match within 0.001 (e.g., 3.500% vs 3.500%)
-        is_match = diff <= 0.001
+        is_match = diff <= self.rate_tolerance or math.isclose(
+            diff, self.rate_tolerance, rel_tol=1e-9, abs_tol=1e-12
+        )
         similarity = 1.0 if is_match else max(0.0, 1.0 - diff)
 
         return is_match, similarity
