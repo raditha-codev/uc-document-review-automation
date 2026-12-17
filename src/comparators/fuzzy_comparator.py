@@ -58,7 +58,6 @@ NAME_ABBREVIATIONS: dict[str, str] = {
     "danl": "daniel",
     "saml": "samuel",
     "nathl": "nathaniel",
-    "geo": "george",
     "jos": "joseph",
 }
 
