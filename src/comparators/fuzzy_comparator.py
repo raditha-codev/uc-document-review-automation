@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import re
 from typing import Optional
+import unicodedata
 
 import yaml
 
@@ -18,6 +19,7 @@ class NameMatchStrategy(str, Enum):
 
     JACCARD = "jaccard"
     LEVENSHTEIN = "levenshtein"
+    TOKEN_SORT_LEVENSHTEIN = "token_sort_levenshtein"
 
 # Common address abbreviation mappings
 ADDRESS_ABBREVIATIONS: dict[str, str] = {
@@ -41,6 +43,27 @@ ADDRESS_ABBREVIATIONS: dict[str, str] = {
 
 # Common name prefixes/suffixes to strip
 NAME_NOISE = {"mr", "mrs", "ms", "dr", "jr", "sr", "ii", "iii", "iv"}
+
+# Unambiguous person-name abbreviations (single-letter initials intentionally excluded)
+NAME_ABBREVIATIONS: dict[str, str] = {
+    "wm": "william",
+    "robt": "robert",
+    "chas": "charles",
+    "thos": "thomas",
+    "jas": "james",
+    "edw": "edward",
+    "benj": "benjamin",
+    "eliz": "elizabeth",
+    "richd": "richard",
+    "danl": "daniel",
+    "saml": "samuel",
+    "nathl": "nathaniel",
+    "jos": "joseph",
+}
+
+
+# Maximum similarity score when an unresolved single-letter initial is present
+UNRESOLVED_INITIAL_MAX_SCORE = 0.80
 
 
 class FuzzyComparator:
@@ -98,11 +121,30 @@ class FuzzyComparator:
             return 0.0
 
         if resolved_strategy == NameMatchStrategy.LEVENSHTEIN:
-            return self._levenshtein_similarity(
+            score = self._levenshtein_similarity(
                 " ".join(tokens_a), " ".join(tokens_b)
             )
+            return self._cap_unresolved_initial_score(score, tokens_a, tokens_b)
+        if resolved_strategy == NameMatchStrategy.TOKEN_SORT_LEVENSHTEIN:
+            score = self._levenshtein_similarity(
+                " ".join(sorted(tokens_a)), " ".join(sorted(tokens_b))
+            )
+            return self._cap_unresolved_initial_score(score, tokens_a, tokens_b)
 
         return self._jaccard_token_similarity(tokens_a, tokens_b)
+
+    @staticmethod
+    def _cap_unresolved_initial_score(
+        score: float,
+        tokens_a: list[str],
+        tokens_b: list[str],
+    ) -> float:
+        """Cap score below auto-approval when an unresolved single-letter initial exists."""
+        initials_a = {t for t in tokens_a if len(t) == 1}
+        initials_b = {t for t in tokens_b if len(t) == 1}
+        if initials_a ^ initials_b:
+            return min(score, UNRESOLVED_INITIAL_MAX_SCORE)
+        return score
 
     @staticmethod
     def _resolve_strategy(
@@ -186,9 +228,17 @@ class FuzzyComparator:
 
     @staticmethod
     def _clean_name_tokens(name: str) -> list[str]:
-        """Tokenize a name, removing noise words and normalizing."""
-        tokens = re.findall(r"[a-z]+", name.lower())
-        return [t for t in tokens if t not in NAME_NOISE]
+        """Tokenize a name, stripping accents/noise words and expanding abbreviations."""
+        normalized = unicodedata.normalize("NFKD", name)
+        ascii_name = "".join(
+            ch for ch in normalized if not unicodedata.combining(ch)
+        )
+        tokens = re.findall(r"[a-z]+", ascii_name.lower())
+        return [
+            NAME_ABBREVIATIONS.get(t, t)
+            for t in tokens
+            if t not in NAME_NOISE
+        ]
 
     @staticmethod
     def _normalize_address(address: str) -> str:

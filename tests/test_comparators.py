@@ -399,7 +399,7 @@ class TestComparisonRulesConfig:
 
 
 class TestNameStrategyAccuracyComparison:
-    """Compare accuracy of Jaccard vs Levenshtein across name variation categories."""
+    """Compare accuracy of Jaccard, Levenshtein, and token-sorted Levenshtein."""
 
     THRESHOLD = 0.85
 
@@ -411,12 +411,18 @@ class TestNameStrategyAccuracyComparison:
         ("Elizabth Taylor", "Elizabeth Taylor"),
     ]
 
-    ABBREVIATION_PAIRS = [
-        ("J. Smith", "John Smith"),
+    UNAMBIGUOUS_ABBREVIATION_PAIRS = [
         ("Wm. Johnson", "William Johnson"),
         ("Robt. Anderson", "Robert Anderson"),
         ("Chas. Williams", "Charles Williams"),
+        ("Thos. Miller", "Thomas Miller"),
+        ("Edw. Davis", "Edward Davis"),
+    ]
+
+    INITIAL_PAIRS = [
+        ("J. Smith", "John Smith"),
         ("John A. Smith", "John Smith"),
+        ("Montgomery, J.", "Jo Montgomery"),
     ]
 
     REORDERING_PAIRS = [
@@ -426,8 +432,15 @@ class TestNameStrategyAccuracyComparison:
         ("Anderson, Robert", "Robert Anderson"),
     ]
 
+    REORDERED_TYPO_PAIRS = [
+        ("Doe, Jonathan", "Johnathan Doe"),
+        ("Anderson, Robt.", "Robert Andersn"),
+        ("Johnson, Micheal", "Michael Johnson"),
+    ]
+
     NON_MATCHING_PAIRS = [
         ("John Smith", "Jane Doe"),
+        ("Johns Smith", "James Smith"),
         ("Alice Brown", "Bob White"),
         ("Michael Johnson", "David Wilson"),
         ("Robert Anderson", "Sarah Martinez"),
@@ -436,6 +449,9 @@ class TestNameStrategyAccuracyComparison:
     def setup_method(self):
         self.jaccard = FuzzyComparator(name_strategy=NameMatchStrategy.JACCARD)
         self.levenshtein = FuzzyComparator(name_strategy=NameMatchStrategy.LEVENSHTEIN)
+        self.token_sort = FuzzyComparator(
+            name_strategy=NameMatchStrategy.TOKEN_SORT_LEVENSHTEIN
+        )
 
     @staticmethod
     def _accuracy(
@@ -452,88 +468,181 @@ class TestNameStrategyAccuracyComparison:
 
     def test_typos_levenshtein_outperforms_jaccard(self):
         lev_acc = self._accuracy(self.levenshtein, self.TYPO_PAIRS, True, self.THRESHOLD)
+        ts_acc = self._accuracy(self.token_sort, self.TYPO_PAIRS, True, self.THRESHOLD)
         jac_acc = self._accuracy(self.jaccard, self.TYPO_PAIRS, True, self.THRESHOLD)
 
         assert lev_acc == 1.0
+        assert ts_acc == 1.0
         assert jac_acc == 0.0
         assert lev_acc > jac_acc
 
         for a, b in self.TYPO_PAIRS:
             assert self.levenshtein.compare_names(a, b) > self.jaccard.compare_names(a, b)
 
-    def test_abbreviations_levenshtein_scores_higher_than_jaccard(self):
-        for a, b in self.ABBREVIATION_PAIRS:
+    def test_unambiguous_abbreviations_normalized_across_all_strategies(self):
+        for strategy_comp in (self.jaccard, self.levenshtein, self.token_sort):
+            acc = self._accuracy(
+                strategy_comp,
+                self.UNAMBIGUOUS_ABBREVIATION_PAIRS,
+                True,
+                self.THRESHOLD,
+            )
+            assert acc == 1.0
+
+    def test_ambiguous_initials_stay_below_auto_approve_threshold(self):
+        for a, b in self.INITIAL_PAIRS:
             lev_score = self.levenshtein.compare_names(a, b)
             jac_score = self.jaccard.compare_names(a, b)
+            ts_score = self.token_sort.compare_names(a, b)
             assert lev_score > jac_score
+            # Single-letter initials stay below 0.85 so they route to MANUAL_REVIEW
+            assert lev_score < self.THRESHOLD
+            assert jac_score < self.THRESHOLD
+            assert ts_score < self.THRESHOLD
 
-        # At standard 0.85 threshold, Levenshtein catches close abbreviations (e.g. Robt.)
-        lev_acc_strict = self._accuracy(
-            self.levenshtein, self.ABBREVIATION_PAIRS, True, self.THRESHOLD
-        )
-        jac_acc_strict = self._accuracy(
-            self.jaccard, self.ABBREVIATION_PAIRS, True, self.THRESHOLD
-        )
-        assert lev_acc_strict > jac_acc_strict
-
-        # At a relaxed 0.65 threshold, Levenshtein matches all abbreviated pairs
-        lev_acc_relaxed = self._accuracy(
-            self.levenshtein, self.ABBREVIATION_PAIRS, True, 0.65
-        )
-        jac_acc_relaxed = self._accuracy(
-            self.jaccard, self.ABBREVIATION_PAIRS, True, 0.65
-        )
-        assert lev_acc_relaxed == 1.0
-        assert lev_acc_relaxed > jac_acc_relaxed
-
-    def test_reordering_jaccard_outperforms_levenshtein(self):
+    def test_reordering_jaccard_and_token_sort_outperform_plain_levenshtein(self):
         jac_acc = self._accuracy(
             self.jaccard, self.REORDERING_PAIRS, True, self.THRESHOLD
+        )
+        ts_acc = self._accuracy(
+            self.token_sort, self.REORDERING_PAIRS, True, self.THRESHOLD
         )
         lev_acc = self._accuracy(
             self.levenshtein, self.REORDERING_PAIRS, True, self.THRESHOLD
         )
 
         assert jac_acc == 1.0
+        assert ts_acc == 1.0
         assert lev_acc == 0.0
-        assert jac_acc > lev_acc
 
         for a, b in self.REORDERING_PAIRS:
             assert self.jaccard.compare_names(a, b) > self.levenshtein.compare_names(a, b)
 
-    def test_non_matching_names_both_avoid_false_positives(self):
+    def test_reordered_typos_handled_by_token_sort_levenshtein(self):
+        ts_acc = self._accuracy(
+            self.token_sort, self.REORDERED_TYPO_PAIRS, True, self.THRESHOLD
+        )
         jac_acc = self._accuracy(
-            self.jaccard, self.NON_MATCHING_PAIRS, False, self.THRESHOLD
+            self.jaccard, self.REORDERED_TYPO_PAIRS, True, self.THRESHOLD
         )
         lev_acc = self._accuracy(
-            self.levenshtein, self.NON_MATCHING_PAIRS, False, self.THRESHOLD
+            self.levenshtein, self.REORDERED_TYPO_PAIRS, True, self.THRESHOLD
         )
 
-        assert jac_acc == 1.0
-        assert lev_acc == 1.0
+        assert ts_acc == 1.0
+        assert jac_acc == 0.0
+        assert lev_acc == 0.0
+
+    def test_non_matching_names_all_strategies_avoid_false_positives(self):
+        for strategy_comp in (self.jaccard, self.levenshtein, self.token_sort):
+            acc = self._accuracy(
+                strategy_comp, self.NON_MATCHING_PAIRS, False, self.THRESHOLD
+            )
+            assert acc == 1.0
 
     def test_overall_accuracy_across_combined_sample_dataset(self):
         labeled_pairs = (
             [(pair, True) for pair in self.TYPO_PAIRS]
-            + [(pair, True) for pair in self.ABBREVIATION_PAIRS]
+            + [(pair, True) for pair in self.UNAMBIGUOUS_ABBREVIATION_PAIRS]
             + [(pair, True) for pair in self.REORDERING_PAIRS]
+            + [(pair, True) for pair in self.REORDERED_TYPO_PAIRS]
             + [(pair, False) for pair in self.NON_MATCHING_PAIRS]
         )
 
-        jac_correct = sum(
-            (self.jaccard.compare_names(a, b) >= self.THRESHOLD) == expected
-            for (a, b), expected in labeled_pairs
-        )
-        lev_correct = sum(
-            (self.levenshtein.compare_names(a, b) >= self.THRESHOLD) == expected
-            for (a, b), expected in labeled_pairs
-        )
+        def _overall(comp: FuzzyComparator) -> float:
+            correct = sum(
+                (comp.compare_names(a, b) >= self.THRESHOLD) == expected
+                for (a, b), expected in labeled_pairs
+            )
+            return correct / len(labeled_pairs)
 
-        jac_accuracy = jac_correct / len(labeled_pairs)
-        lev_accuracy = lev_correct / len(labeled_pairs)
+        jac_accuracy = _overall(self.jaccard)
+        lev_accuracy = _overall(self.levenshtein)
+        ts_accuracy = _overall(self.token_sort)
 
-        # 4 reordered + 4 true negatives = 8/18 for Jaccard
-        assert jac_accuracy == pytest.approx(8 / 18)
-        # 5 typos + 1 abbreviation (Robt.) + 4 true negatives = 10/18 for Levenshtein
-        assert lev_accuracy == pytest.approx(10 / 18)
-        assert lev_accuracy > jac_accuracy
+        # Jaccard: 5 abbrev + 4 reorder + 5 TN = 14/22
+        assert jac_accuracy == pytest.approx(14 / 22)
+        # Levenshtein: 5 typos + 5 abbrev + 5 TN = 15/22
+        assert lev_accuracy == pytest.approx(15 / 22)
+        # Token-sorted Levenshtein: all 22/22
+        assert ts_accuracy == 1.0
+        assert ts_accuracy > lev_accuracy > jac_accuracy
+
+
+class TestTokenSortLevenshteinConfig:
+    def test_from_config_loads_token_sort_levenshtein(self, tmp_path: Path):
+        rules_file = tmp_path / "comparison_rules.yaml"
+        rules_file.write_text(
+            yaml.safe_dump(
+                {
+                    "field_rules": {
+                        "fuzzy_match": {
+                            "name_fields": {
+                                "strategy": "token_sort_levenshtein",
+                                "threshold": 0.85,
+                                "fields": ["borrower_name"],
+                            }
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        comparator = FuzzyComparator.from_config(rules_file)
+        assert comparator.name_strategy == NameMatchStrategy.TOKEN_SORT_LEVENSHTEIN
+
+    def test_comparison_agent_with_token_sort_levenshtein(self, tmp_path: Path):
+        rules_file = tmp_path / "comparison_rules.yaml"
+        rules_file.write_text(
+            yaml.safe_dump(
+                {
+                    "field_rules": {
+                        "fuzzy_match": {
+                            "name_fields": {
+                                "strategy": "token_sort_levenshtein",
+                                "threshold": 0.85,
+                                "fields": ["borrower_name"],
+                            }
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        agent = ComparisonAgent(config_path=rules_file)
+
+        # Combined reordering + typo matches
+        reordered_typo = agent._compare_field(
+            "borrower_name", "Doe, Jonathan", "Johnathan Doe"
+        )
+        assert reordered_typo.is_match is True
+
+        # Unambiguous abbreviation matches
+        abbrev = agent._compare_field(
+            "borrower_name", "Wm. Johnson", "William Johnson"
+        )
+        assert abbrev.is_match is True
+
+        # Ambiguous single-letter initial stays WARNING (manual review)
+        initial = agent._compare_field("borrower_name", "J. Smith", "John Smith")
+        assert initial.is_match is False
+        assert initial.mismatch_severity == MismatchSeverity.WARNING
+
+        # Distinct co-borrower name stays WARNING (no false positive)
+        distinct = agent._compare_field("borrower_name", "Johns Smith", "James Smith")
+        assert distinct.is_match is False
+        assert distinct.mismatch_severity == MismatchSeverity.WARNING
+
+        # Accented name does not truncate José -> jos -> joseph
+        accented = agent._compare_field(
+            "borrower_name", "José García", "Joseph García"
+        )
+        assert accented.is_match is False
+        assert accented.mismatch_severity == MismatchSeverity.WARNING
+
+        # Reordered unresolved initial stays WARNING even with a long surname
+        reordered_initial = agent._compare_field(
+            "borrower_name", "Montgomery, J.", "Jo Montgomery"
+        )
+        assert reordered_initial.is_match is False
+        assert reordered_initial.mismatch_severity == MismatchSeverity.WARNING
